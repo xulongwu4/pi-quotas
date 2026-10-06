@@ -178,7 +178,7 @@ function createStatusRefresher() {
     try {
       const { result, account, accountId } = await fetchContextQuotas(
         ctx,
-        normalizeQuotaProvider(provider)!,
+        provider,
         { signal: controller.signal },
       );
       if (

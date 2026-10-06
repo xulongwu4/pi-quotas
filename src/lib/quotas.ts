@@ -133,6 +133,9 @@ export function normalizeQuotaProvider(
   ) {
     return "cline-pass";
   }
+  // Sign in with ChatGPT (`openai` OAuth) shares the ChatGPT subscription's
+  // Codex usage limits. fetchContextQuotas skips OpenAI API keys.
+  if (provider === "openai") return "openai-codex";
   if (SUPPORTED_PROVIDERS.includes(provider as SupportedQuotaProvider)) {
     return provider as SupportedQuotaProvider;
   }
@@ -292,7 +295,8 @@ function piProviderIds(ctx: AccountContext, provider: SupportedQuotaProvider): s
     // stale ctx
   }
   const ids = [provider, ...(PI_PROVIDER_ALIASES[provider] ?? [])];
-  if (!current || normalizeQuotaProvider(current) !== provider) return ids;
+  // Pooled `openai` sign-in tokens cannot read usage; follow Codex accounts instead.
+  if (!current || current === "openai" || normalizeQuotaProvider(current) !== provider) return ids;
   return [current, ...ids.filter((id) => id !== current)];
 }
 
@@ -302,14 +306,20 @@ function piProviderIds(ctx: AccountContext, provider: SupportedQuotaProvider): s
  */
 export async function fetchContextQuotas(
   ctx: AccountContext,
-  provider: SupportedQuotaProvider,
+  rawProvider: SupportedQuotaProvider | string,
   options?: { force?: boolean; signal?: AbortSignal },
 ): Promise<QuotaSnapshot> {
+  const provider = normalizeQuotaProvider(rawProvider) ?? (rawProvider as SupportedQuotaProvider);
   let snapshot: Omit<QuotaSnapshot, "result"> = { provider };
   const cancelled = (): QuotaSnapshot => ({ ...snapshot, result: cancelledResult() });
   if (options?.signal?.aborted) return cancelled();
   try {
     const base = quotaAuthStorage(ctx.modelRegistry);
+    // Sign in with ChatGPT (`openai` OAuth) tokens cannot read usage, but they draw on
+    // the same ChatGPT subscription as Codex. An OpenAI API key has no subscription quota.
+    if (rawProvider === "openai" && (base.get("openai") as { type?: string } | undefined)?.type !== "oauth") {
+      return { provider, result: { success: false, error: { kind: "not_applicable", message: "OpenAI API keys have no subscription quota" } } };
+    }
     // Retry a changed selection from identity lookup, so its new cache key is
     // checked before resolving again. Never store a new account under the old key.
     for (let attempt = 0; attempt < 3; attempt++) {

@@ -106,6 +106,7 @@ pi-quotas reads existing Pi auth entries from `~/.pi/agent/auth.json`:
 
 - `anthropic` — Anthropic OAuth token
 - `openai-codex` — Codex access token (also reads `~/.codex/auth.json` for the account ID)
+- `openai` (Sign in with ChatGPT) — shows the `openai-codex` quotas, since both draw on the same ChatGPT subscription. Its own token cannot read usage, so log in to `openai-codex` with the same ChatGPT account. OpenAI API keys show nothing.
 - `github-copilot` — GitHub Copilot OAuth token (falls back to `gh auth token` if needed)
 - `openrouter` — OpenRouter API key (Bearer token)
 - `synthetic` — Synthetic API key (set the `SYNTHETIC_API_KEY` environment variable)

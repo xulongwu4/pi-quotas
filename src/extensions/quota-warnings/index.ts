@@ -76,7 +76,7 @@ export default async function (pi: ExtensionAPI) {
     controller?.abort();
     const pending = new AbortController();
     controller = pending;
-    const { result, account, accountId } = await fetchContextQuotas(ctx, provider, { signal: pending.signal });
+    const { result, account, accountId } = await fetchContextQuotas(ctx, ctx.model?.provider ?? provider, { signal: pending.signal });
     if (pending.signal.aborted || currentContext !== ctx || !enabled) return;
     needsRefresh = !result.success && (result.error.kind === "account_unknown" || result.error.kind === "account_pending");
     if (!result.success) return;

@@ -2,7 +2,7 @@ import type { AuthStorage } from "@mariozechner/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { PROVIDER_FETCHERS } from "../providers/fetch.js";
 import type { QuotasResult } from "../types/quotas.js";
-import { clearQuotaCache, fetchProviderQuotas } from "./quotas.js";
+import { clearQuotaCache, fetchContextQuotas, fetchProviderQuotas } from "./quotas.js";
 
 const authStorage = {} as AuthStorage;
 const originalDevinFetcher = PROVIDER_FETCHERS.devin;
@@ -125,5 +125,38 @@ describe("rate-limit backoff", () => {
     vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
     expect(await fetchProviderQuotas(authStorage, "devin")).toMatchObject(rateLimited);
     expect(fetcher).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("Sign in with ChatGPT (openai OAuth)", () => {
+  const originalCodexFetcher = PROVIDER_FETCHERS["openai-codex"];
+  afterEach(() => {
+    clearQuotaCache("openai-codex");
+    (PROVIDER_FETCHERS as Record<string, unknown>)["openai-codex"] = originalCodexFetcher;
+  });
+
+  function ctxWith(credential: unknown) {
+    return {
+      model: { provider: "openai" },
+      modelRegistry: { authStorage: { get: () => credential, getApiKey: async () => undefined } },
+    } as unknown as Parameters<typeof fetchContextQuotas>[0];
+  }
+
+  it("reports the shared Codex quota for an OAuth login", async () => {
+    const codex: QuotasResult = { success: true, data: { provider: "openai-codex", windows: [] } };
+    const fetcher = vi.fn(async () => codex);
+    (PROVIDER_FETCHERS as Record<string, unknown>)["openai-codex"] = fetcher;
+    const snapshot = await fetchContextQuotas(ctxWith({ type: "oauth" }), "openai");
+    expect(snapshot).toMatchObject({ provider: "openai-codex", result: codex });
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  // undefined = OPENAI_API_KEY from the environment, no auth.json entry.
+  it.each([{ type: "api_key" }, undefined])("is not applicable for an OpenAI API key (%o)", async (credential) => {
+    const fetcher = vi.fn();
+    (PROVIDER_FETCHERS as Record<string, unknown>)["openai-codex"] = fetcher;
+    const snapshot = await fetchContextQuotas(ctxWith(credential), "openai");
+    expect(snapshot.result).toMatchObject({ success: false, error: { kind: "not_applicable" } });
+    expect(fetcher).not.toHaveBeenCalled();
   });
 });

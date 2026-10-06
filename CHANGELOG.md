@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.0] - 2026-10-06
+
+### Added
+- Support Pi's `openai` Sign in with ChatGPT provider: its footer and warnings show the shared ChatGPT subscription's Codex quotas (via the `openai-codex` login). OpenAI API keys stay silent.
+
 ## [0.9.0] - 2026-09-29
 
 ### Added
