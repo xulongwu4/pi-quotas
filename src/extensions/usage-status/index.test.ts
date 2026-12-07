@@ -22,9 +22,10 @@ vi.mock("../../config.js", () => ({
 }));
 
 vi.mock("../../lib/quotas.js", () => ({
-  isSupportedProvider: (provider: string | undefined) => provider === "anthropic",
+  isSupportedProvider: (provider: string | undefined) =>
+    provider === "anthropic" || provider === "antigravity",
   normalizeQuotaProvider: (provider: string | undefined) =>
-    provider === "anthropic" ? provider : undefined,
+    provider === "anthropic" || provider === "antigravity" ? provider : undefined,
   fetchContextQuotas: vi.fn(async () => ({
     provider: "anthropic",
     result: { success: true, data: { provider: "anthropic", windows: [] } },
@@ -64,9 +65,9 @@ function createFakePi() {
 
   return {
     pi,
-    async emitExtensionEvent(event: string, ctx: ExtensionContext) {
+    async emitExtensionEvent(event: string, ctx: ExtensionContext, extra?: Record<string, unknown>) {
       for (const handler of extensionHandlers.get(event) ?? []) {
-        await handler({ type: event, reason: "test" }, ctx);
+        await handler({ type: event, reason: "test", ...extra }, ctx);
       }
     },
     emitBusEvent(channel: string, data: unknown) {
@@ -78,7 +79,7 @@ function createFakePi() {
   };
 }
 
-function createContext(provider: string) {
+function createContext(provider: string, id?: string) {
   let stale = false;
   const setStatus = vi.fn((_key: string, _text: string | undefined) => {
     if (stale) throw new Error(STALE_CONTEXT_ERROR);
@@ -91,7 +92,7 @@ function createContext(provider: string) {
     },
     get model() {
       if (stale) throw new Error(STALE_CONTEXT_ERROR);
-      return { provider };
+      return id ? { provider, id } : { provider };
     },
     modelRegistry: { authStorage: {} },
     ui: {
@@ -357,6 +358,65 @@ describe("usage-status extension lifecycle", () => {
     emitBusEvent("pi-multiprovider:service", service);
     await vi.advanceTimersByTimeAsync(0);
     expect(setStatus).toHaveBeenLastCalledWith("pi-quotas-usage", "account unknown · see README");
+    await emitExtensionEvent("session_shutdown", ctx);
+  });
+
+  it("filters Antigravity footer windows by active model and updates on model_select", async () => {
+    vi.useFakeTimers();
+    const antigravityResult = {
+      provider: "antigravity" as const,
+      result: {
+        success: true as const,
+        data: {
+          provider: "antigravity" as const,
+          windows: [
+            { provider: "antigravity" as const, kind: "percent" as const, label: "Gemini 5h", usedPercent: 14, resetsAt: null, windowSeconds: 18000 },
+            { provider: "antigravity" as const, kind: "percent" as const, label: "Claude/GPT 5h", usedPercent: 25, resetsAt: null, windowSeconds: 18000 },
+            { provider: "antigravity" as const, kind: "percent" as const, label: "Gemini 7d", usedPercent: 7, resetsAt: null, windowSeconds: 604800 },
+            { provider: "antigravity" as const, kind: "percent" as const, label: "Claude/GPT 7d", usedPercent: 10, resetsAt: null, windowSeconds: 604800 },
+          ],
+        },
+      },
+    };
+    vi.mocked(fetchContextQuotas).mockResolvedValue(antigravityResult);
+
+    const { pi, emitExtensionEvent } = createFakePi();
+    const { ctx, setStatus } = createContext("antigravity", "gemini-4-neon");
+    await usageStatusExtension(pi);
+
+    await emitExtensionEvent("session_start", ctx);
+    await vi.advanceTimersByTimeAsync(0);
+    const geminiText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(geminiText).toContain("5h ");
+    expect(geminiText).toContain("14%");
+    expect(geminiText).toContain("7d ");
+    expect(geminiText).toContain("7%");
+    expect(geminiText).not.toContain("Gem-");
+    expect(geminiText).not.toContain("3p-");
+    expect(geminiText).not.toContain("25%");
+
+    // Hold the refresh after model_select to verify immediate repaint from cached windows
+    let resolveNext!: () => void;
+    vi.mocked(fetchContextQuotas).mockImplementationOnce(
+      () => new Promise((resolve) => { resolveNext = () => resolve(antigravityResult); }),
+    );
+    await emitExtensionEvent("model_select", ctx, { model: { provider: "antigravity", id: "claude-opus-5-5" } });
+    const immediateText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(immediateText).toContain("5h ");
+    expect(immediateText).toContain("25%");
+    expect(immediateText).toContain("7d ");
+    expect(immediateText).toContain("10%");
+    expect(immediateText).not.toContain("Gem-");
+    expect(immediateText).not.toContain("3p-");
+    expect(immediateText).not.toContain("14%");
+
+    resolveNext();
+    await vi.advanceTimersByTimeAsync(0);
+    const afterFetchText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(afterFetchText).toContain("25%");
+    expect(afterFetchText).not.toContain("Gem-");
+    expect(afterFetchText).not.toContain("3p-");
+
     await emitExtensionEvent("session_shutdown", ctx);
   });
 });

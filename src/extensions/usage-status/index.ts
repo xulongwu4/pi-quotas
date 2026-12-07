@@ -59,6 +59,26 @@ function getContextProvider(
   }
 }
 
+function getContextModelId(
+  ctx: ExtensionContext | undefined,
+  modelOrProvider?: { provider?: string; id?: string } | string,
+): string | undefined {
+  if (
+    typeof modelOrProvider === "object" &&
+    typeof modelOrProvider?.id === "string" &&
+    modelOrProvider.id.length > 0
+  ) {
+    return modelOrProvider.id;
+  }
+  if (!ctx) return undefined;
+  try {
+    return ctx.model?.id;
+  } catch (error) {
+    if (isStaleContextError(error)) return undefined;
+    throw error;
+  }
+}
+
 /** Footer reset text: `xd xh` past a day, `xh` past an hour, else minutes. */
 function formatFooterReset(date: Date): string {
   const ms = date.getTime() - Date.now();
@@ -111,14 +131,39 @@ export function toStatusWindows(windows: QuotaWindow[]): WindowStatus[] {
   return windows.map(toWindowStatus);
 }
 
+export function filterWindowsForModel(
+  windows: WindowStatus[],
+  modelId?: string,
+): WindowStatus[] {
+  if (!modelId || windows.length === 0) return windows;
+  const id = modelId.toLowerCase();
+  const targetPrefix = id.includes("gemini")
+    ? "Gemini "
+    : id.includes("claude") || id.includes("gpt")
+      ? "Claude/GPT "
+      : undefined;
+  if (!targetPrefix) return windows;
+  const filtered = windows.filter(
+    (w) => w.provider !== "antigravity" || w.label.startsWith(targetPrefix),
+  );
+  if (filtered.length === 0) return windows;
+  return filtered.map((w) =>
+    w.provider === "antigravity" && w.label.startsWith(targetPrefix)
+      ? { ...w, label: w.label.slice(targetPrefix.length) }
+      : w,
+  );
+}
+
 export function formatStatusForFooter(
   ctx: Pick<ExtensionContext, "ui">,
   windows: WindowStatus[],
   /** pi-multiprovider account label shown before the lanes. */
   account?: string,
+  modelId?: string,
 ): string | undefined {
-  if (windows.length === 0) return account ? ctx.ui.theme.fg("dim", `${account} · no quota windows`) : undefined;
-  const status = formatStatus(ctx, windows);
+  const visible = filterWindowsForModel(windows, modelId);
+  if (visible.length === 0) return account ? ctx.ui.theme.fg("dim", `${account} · no quota windows`) : undefined;
+  const status = formatStatus(ctx, visible);
   return account ? `${ctx.ui.theme.fg("dim", account)} ${status}` : status;
 }
 
@@ -126,6 +171,7 @@ function createStatusRefresher() {
   let refreshTimer: ReturnType<typeof setInterval> | undefined;
   let activeContext: ExtensionContext | undefined;
   let activeProvider: string | undefined;
+  let activeModelId: string | undefined;
   let lastStatus: { windows: WindowStatus[]; account?: string } | undefined;
   // Serialize updates so refreshFor awaits its own provider refresh instead
   // of returning early behind an older in-flight request.
@@ -144,6 +190,7 @@ function createStatusRefresher() {
     refreshTimer = undefined;
     activeContext = undefined;
     activeProvider = undefined;
+    activeModelId = undefined;
     lastStatus = undefined;
     fetchController?.abort();
     fetchController = undefined;
@@ -212,7 +259,7 @@ function createStatusRefresher() {
         return;
       }
       const windows: WindowStatus[] = toStatusWindows(result.data.windows);
-      const status = formatStatusForFooter(ctx, windows, account);
+      const status = formatStatusForFooter(ctx, windows, account, activeModelId);
       lastStatus = status === undefined ? undefined : { windows, account };
       setStatusSafely(ctx, status);
     } catch (error) {
@@ -242,11 +289,12 @@ function createStatusRefresher() {
   return {
     async refreshFor(
       ctx: ExtensionContext,
-      providerOverride?: { provider?: string } | string,
+      providerOverride?: { provider?: string; id?: string } | string,
     ): Promise<void> {
       activeContext = ctx;
       const prevProvider = activeProvider;
       activeProvider = getContextProvider(ctx, providerOverride);
+      activeModelId = getContextModelId(ctx, providerOverride);
       // Abort the previous provider's in-flight fetch so a provider switch
       // is not stalled on it (e.g. leaving a slow Devin GetUserStatus).
       if (prevProvider !== activeProvider) {
@@ -263,7 +311,7 @@ function createStatusRefresher() {
       // If switching models within the same provider, keep rendering the existing
       // status while the background quota refresh runs to avoid flickering/disappearing.
       if (prevProvider === activeProvider && lastStatus) {
-        setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account));
+        setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId));
       }
       await update(ctx, requestGeneration);
     },
@@ -280,7 +328,7 @@ function createStatusRefresher() {
     },
     renderLast(ctx: ExtensionContext): boolean {
       if (!lastStatus) return false;
-      return setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account));
+      return setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId));
     },
   };
 }
@@ -309,7 +357,7 @@ export default async function (pi: ExtensionAPI) {
 
   function scheduleRefresh(
     ctx: ExtensionContext,
-    providerOverride?: { provider?: string } | string,
+    providerOverride?: { provider?: string; id?: string } | string,
   ): void {
     void refresher.refreshFor(ctx, providerOverride).catch(() => undefined);
   }

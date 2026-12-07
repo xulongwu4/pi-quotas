@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.1] - 2026-12-07
+
+### Fixed
+- **Antigravity Gemini quota group**: updated `ANTIGRAVITY_USER_AGENT` to `antigravity/cli/1.5.5` (matching `pi-antigravity` 0.16.0) so `retrieveUserQuotaSummary` returns both the `Gemini Models` and `Claude and GPT models` pools instead of omitting Gemini.
+
+### Changed
+- **Antigravity footer quotas**: filter footer windows to the quota group consumed by the active model (`Gemini` for `gemini-*`, `Claude/GPT` for `claude-*`/`gpt-*`) and drop the `Gem-`/`3p-` prefix to display `5h` and `7d`. Unrecognized models or missing groups fail open and retain the prefixes.
 ## [0.10.0] - 2026-10-06
 
 ### Added

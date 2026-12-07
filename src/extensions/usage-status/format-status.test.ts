@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatWindowStatus, type WindowStatus } from "./format-status.js";
 import type { SupportedQuotaProvider } from "../../types/quotas.js";
-import { formatStatus, formatStatusForFooter, toStatusWindows, toWindowStatus } from "./index.js";
+import { formatStatus, filterWindowsForModel, formatStatusForFooter, toStatusWindows, toWindowStatus } from "./index.js";
 
 // Minimal fake theme that just returns text with markers for color assertions
 function fakeTheme() {
@@ -311,5 +311,80 @@ describe("formatWindowStatus", () => {
 
     expect(result).toContain("⟳ now");
     expect(result).not.toContain("⟳ in now");
+  });
+
+  it("filters Antigravity footer windows to the active model's quota group", () => {
+    const windows = toStatusWindows([
+      {
+        provider: "antigravity",
+        label: "Gemini 5h",
+        usedPercent: 14,
+        resetsAt: null,
+        windowSeconds: 5 * 60 * 60,
+        kind: "percent",
+      },
+      {
+        provider: "antigravity",
+        label: "Claude/GPT 5h",
+        usedPercent: 20,
+        resetsAt: null,
+        windowSeconds: 5 * 60 * 60,
+        kind: "percent",
+      },
+      {
+        provider: "antigravity",
+        label: "Gemini 7d",
+        usedPercent: 7,
+        resetsAt: null,
+        windowSeconds: 7 * 24 * 60 * 60,
+        kind: "percent",
+      },
+      {
+        provider: "antigravity",
+        label: "Claude/GPT 7d",
+        usedPercent: 30,
+        resetsAt: null,
+        windowSeconds: 7 * 24 * 60 * 60,
+        kind: "percent",
+      },
+    ]);
+
+    const geminiFooter = formatStatusForFooter({ ui: { theme } } as any, windows, undefined, "gemini-4-neon-high");
+    expect(geminiFooter).toContain("5h ");
+    expect(geminiFooter).toContain("14%");
+    expect(geminiFooter).toContain("7d ");
+    expect(geminiFooter).toContain("7%");
+    expect(geminiFooter).not.toContain("Gem-");
+    expect(geminiFooter).not.toContain("3p-");
+    expect(geminiFooter).not.toContain("20%");
+    expect(geminiFooter).not.toContain("30%");
+
+    const claudeFooter = formatStatusForFooter({ ui: { theme } } as any, windows, undefined, "claude-opus-5-5");
+    expect(claudeFooter).toContain("5h ");
+    expect(claudeFooter).toContain("20%");
+    expect(claudeFooter).toContain("7d ");
+    expect(claudeFooter).toContain("30%");
+    expect(claudeFooter).not.toContain("Gem-");
+    expect(claudeFooter).not.toContain("3p-");
+    expect(claudeFooter).not.toContain("14%");
+    expect(claudeFooter).not.toContain("7%");
+
+    const gptFooter = formatStatusForFooter({ ui: { theme } } as any, windows, undefined, "gpt-oss-120b");
+    expect(gptFooter).toContain("5h ");
+    expect(gptFooter).toContain("20%");
+    expect(gptFooter).not.toContain("3p-");
+    expect(gptFooter).not.toContain("14%");
+
+    // Unknown or omitted model ID keeps all windows with their group prefixes
+    const unknownFooter = formatStatusForFooter({ ui: { theme } } as any, windows, undefined, "unknown-model");
+    expect(unknownFooter).toContain("Gem-5h");
+    expect(unknownFooter).toContain("3p-5h");
+    expect(filterWindowsForModel(windows)).toHaveLength(4);
+
+    // Fails open with original group prefixes if the matching group is absent
+    const only3p = windows.filter((w) => w.label.startsWith("Claude/GPT "));
+    const failOpenFooter = formatStatusForFooter({ ui: { theme } } as any, only3p, undefined, "gemini-4-neon-high");
+    expect(failOpenFooter).toContain("3p-5h");
+    expect(failOpenFooter).toContain("3p-7d");
   });
 });
