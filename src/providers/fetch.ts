@@ -607,7 +607,7 @@ export function antigravityLocalAuthToken(): string | undefined {
 
 // Wire fingerprint of the Antigravity CLI (same as the pi-antigravity extension).
 const ANTIGRAVITY_USER_AGENT =
-  "antigravity/cli/1.1.23 (aidev_client; os_type=linux; arch=amd64; cl=974125021; auth_method=consumer)";
+  "antigravity/cli/1.5.5 (aidev_client; os_type=linux; arch=amd64; cl=982146307; auth_method=consumer)";
 
 /**
  * Quota is tracked per API host. pi-antigravity sends traffic to the `daily-`
