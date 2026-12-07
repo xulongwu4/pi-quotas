@@ -21,16 +21,20 @@ vi.mock("../../config.js", () => ({
   },
 }));
 
-vi.mock("../../lib/quotas.js", () => ({
-  isSupportedProvider: (provider: string | undefined) =>
-    provider === "anthropic" || provider === "antigravity",
-  normalizeQuotaProvider: (provider: string | undefined) =>
-    provider === "anthropic" || provider === "antigravity" ? provider : undefined,
-  fetchContextQuotas: vi.fn(async () => ({
-    provider: "anthropic",
-    result: { success: true, data: { provider: "anthropic", windows: [] } },
-  })),
-}));
+vi.mock("../../lib/quotas.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../lib/quotas.js")>();
+  return {
+    PROVIDER_LABELS: actual.PROVIDER_LABELS,
+    isSupportedProvider: (provider: string | undefined) =>
+      provider === "anthropic" || provider === "antigravity",
+    normalizeQuotaProvider: (provider: string | undefined) =>
+      provider === "anthropic" || provider === "antigravity" ? provider : undefined,
+    fetchContextQuotas: vi.fn(async () => ({
+      provider: "anthropic",
+      result: { success: true, data: { provider: "anthropic", windows: [] } },
+    })),
+  };
+});
 
 const STALE_CONTEXT_ERROR =
   "This extension ctx is stale after session replacement or reload.";
@@ -210,7 +214,7 @@ describe("usage-status extension lifecycle", () => {
     await usageStatusExtension(pi);
     await emitExtensionEvent("session_start", ctx);
     await vi.advanceTimersByTimeAsync(0);
-    expect(setStatus).toHaveBeenLastCalledWith("pi-quotas-usage", "Work · usage unavailable");
+    expect(setStatus).toHaveBeenLastCalledWith("pi-quotas-usage", "Anthropic (Work) · usage unavailable");
     await emitExtensionEvent("session_shutdown", ctx);
   });
 
@@ -387,6 +391,7 @@ describe("usage-status extension lifecycle", () => {
     await emitExtensionEvent("session_start", ctx);
     await vi.advanceTimersByTimeAsync(0);
     const geminiText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(geminiText).toMatch(/^Antigravity /);
     expect(geminiText).toContain("5h ");
     expect(geminiText).toContain("14%");
     expect(geminiText).toContain("7d ");
@@ -416,6 +421,44 @@ describe("usage-status extension lifecycle", () => {
     expect(afterFetchText).toContain("25%");
     expect(afterFetchText).not.toContain("Gem-");
     expect(afterFetchText).not.toContain("3p-");
+
+    await emitExtensionEvent("session_shutdown", ctx);
+  });
+
+  it("renders plan name with (default) for Pi default and (label) for named pooled accounts", async () => {
+    vi.useFakeTimers();
+    const baseData = {
+      provider: "antigravity" as const,
+      windows: [
+        { provider: "antigravity" as const, kind: "percent" as const, label: "Gemini 5h", usedPercent: 18, resetsAt: null, windowSeconds: 18000 },
+      ],
+    };
+    vi.mocked(fetchContextQuotas).mockResolvedValueOnce({
+      provider: "antigravity",
+      account: "Pi default",
+      accountId: "antigravity:pi:default",
+      result: { success: true, data: baseData },
+    });
+
+    const { pi, emitExtensionEvent } = createFakePi();
+    const { ctx, setStatus } = createContext("antigravity", "gemini-4-neon");
+    await usageStatusExtension(pi);
+    await emitExtensionEvent("session_start", ctx);
+    await vi.advanceTimersByTimeAsync(0);
+    const defaultText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(defaultText).toMatch(/^Antigravity \(default\) /);
+    expect(defaultText).not.toContain("Pi default");
+
+    vi.mocked(fetchContextQuotas).mockResolvedValueOnce({
+      provider: "antigravity",
+      account: "xulongwu4",
+      accountId: "antigravity:xulongwu4",
+      result: { success: true, data: baseData },
+    });
+    await emitExtensionEvent("turn_end", ctx);
+    await vi.advanceTimersByTimeAsync(0);
+    const namedText = setStatus.mock.calls.at(-1)?.[1] as string;
+    expect(namedText).toMatch(/^Antigravity \(xulongwu4\) /);
 
     await emitExtensionEvent("session_shutdown", ctx);
   });

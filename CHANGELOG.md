@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## [0.10.2] - 2026-12-07
+
+### Changed
+- **Footer plan name & account format**: prefix the usage status footer with the provider plan name matching `/quotas` (e.g. `Antigravity`, `Anthropic`, `OpenAI Codex`). Pooled `pi-multiprovider` accounts append `(default)` for `Pi default` or `(<label>)` for named accounts.
 ## [0.10.1] - 2026-12-07
 
 ### Fixed

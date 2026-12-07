@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { formatWindowStatus, type WindowStatus } from "./format-status.js";
 import type { SupportedQuotaProvider } from "../../types/quotas.js";
-import { formatStatus, filterWindowsForModel, formatStatusForFooter, toStatusWindows, toWindowStatus } from "./index.js";
+import { formatFooterPrefix, formatStatus, filterWindowsForModel, formatStatusForFooter, toStatusWindows, toWindowStatus } from "./index.js";
 
 // Minimal fake theme that just returns text with markers for color assertions
 function fakeTheme() {
@@ -386,5 +386,36 @@ describe("formatWindowStatus", () => {
     const failOpenFooter = formatStatusForFooter({ ui: { theme } } as any, only3p, undefined, "gemini-4-neon-high");
     expect(failOpenFooter).toContain("3p-5h");
     expect(failOpenFooter).toContain("3p-7d");
+  });
+
+  it("prefixes footer with plan name and optional parenthesized account label", () => {
+    expect(formatFooterPrefix("antigravity")).toBe("Antigravity");
+    expect(formatFooterPrefix("openai-codex")).toBe("OpenAI Codex");
+    expect(formatFooterPrefix("antigravity", "Pi default")).toBe("Antigravity (default)");
+    expect(formatFooterPrefix("antigravity", "xulongwu4")).toBe("Antigravity (xulongwu4)");
+
+    const windows = toStatusWindows([
+      {
+        provider: "antigravity",
+        label: "Gemini 5h",
+        usedPercent: 18,
+        resetsAt: null,
+        windowSeconds: 5 * 60 * 60,
+        kind: "percent",
+      },
+    ]);
+
+    const single = formatStatusForFooter({ ui: { theme } } as any, windows, undefined, "gemini-4-neon");
+    expect(single).toMatch(/^\[dim\]Antigravity\[\/dim\] /);
+
+    const pooledDefault = formatStatusForFooter({ ui: { theme } } as any, windows, "Pi default", "gemini-4-neon");
+    expect(pooledDefault).toMatch(/^\[dim\]Antigravity \(default\)\[\/dim\] /);
+    expect(pooledDefault).not.toContain("Pi default");
+
+    const pooledNamed = formatStatusForFooter({ ui: { theme } } as any, windows, "xulongwu4", "gemini-4-neon");
+    expect(pooledNamed).toMatch(/^\[dim\]Antigravity \(xulongwu4\)\[\/dim\] /);
+
+    const pooledEmpty = formatStatusForFooter({ ui: { theme } } as any, [], "Pi default", undefined, "antigravity");
+    expect(pooledEmpty).toBe("[dim]Antigravity (default) · no quota windows[/dim]");
   });
 });

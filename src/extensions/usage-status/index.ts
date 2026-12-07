@@ -17,6 +17,7 @@ interface SyntheticExtensionsRegisterPayload {
 }
 import { trackMultiProvider } from "../../lib/multiprovider.js";
 import {
+  PROVIDER_LABELS,
   fetchContextQuotas,
   isSupportedProvider,
   normalizeQuotaProvider,
@@ -25,7 +26,7 @@ import {
   assessWindow,
   formatTimeRemaining,
 } from "../../utils/quotas-severity.js";
-import type { QuotaWindow } from "../../types/quotas.js";
+import type { QuotaWindow, SupportedQuotaProvider } from "../../types/quotas.js";
 import { formatWindowStatus, type WindowStatus } from "./format-status.js";
 
 const EXTENSION_ID = "pi-quotas-usage";
@@ -154,17 +155,34 @@ export function filterWindowsForModel(
   );
 }
 
+export function formatFooterPrefix(
+  provider?: SupportedQuotaProvider,
+  account?: string,
+): string | undefined {
+  const planName = provider ? PROVIDER_LABELS[provider] : undefined;
+  const accountTag = account
+    ? `(${account === "Pi default" ? "default" : account})`
+    : undefined;
+  if (planName && accountTag) return `${planName} ${accountTag}`;
+  return planName ?? accountTag;
+}
+
 export function formatStatusForFooter(
   ctx: Pick<ExtensionContext, "ui">,
   windows: WindowStatus[],
-  /** pi-multiprovider account label shown before the lanes. */
+  /** pi-multiprovider account label shown in parentheses when pooled. */
   account?: string,
   modelId?: string,
+  provider?: SupportedQuotaProvider,
 ): string | undefined {
   const visible = filterWindowsForModel(windows, modelId);
-  if (visible.length === 0) return account ? ctx.ui.theme.fg("dim", `${account} · no quota windows`) : undefined;
+  const resolvedProvider = provider ?? visible[0]?.provider ?? windows[0]?.provider;
+  const prefix = formatFooterPrefix(resolvedProvider, account);
+  if (visible.length === 0) {
+    return account && prefix ? ctx.ui.theme.fg("dim", `${prefix} · no quota windows`) : undefined;
+  }
   const status = formatStatus(ctx, visible);
-  return account ? `${ctx.ui.theme.fg("dim", account)} ${status}` : status;
+  return prefix ? `${ctx.ui.theme.fg("dim", prefix)} ${status}` : status;
 }
 
 function createStatusRefresher() {
@@ -172,7 +190,7 @@ function createStatusRefresher() {
   let activeContext: ExtensionContext | undefined;
   let activeProvider: string | undefined;
   let activeModelId: string | undefined;
-  let lastStatus: { windows: WindowStatus[]; account?: string } | undefined;
+  let lastStatus: { provider: SupportedQuotaProvider; windows: WindowStatus[]; account?: string } | undefined;
   // Serialize updates so refreshFor awaits its own provider refresh instead
   // of returning early behind an older in-flight request.
   let updateTail: Promise<void> = Promise.resolve();
@@ -223,7 +241,7 @@ function createStatusRefresher() {
     const controller = new AbortController();
     fetchController = controller;
     try {
-      const { result, account, accountId } = await fetchContextQuotas(
+      const { provider: resolvedProvider, result, account, accountId } = await fetchContextQuotas(
         ctx,
         provider,
         { signal: controller.signal },
@@ -248,19 +266,20 @@ function createStatusRefresher() {
           setStatusSafely(ctx, undefined);
           return;
         }
+        const prefix = formatFooterPrefix(resolvedProvider, account);
         setStatusSafely(ctx, (ctx) =>
           ctx.ui.theme.fg(
             result.error.kind === "not_applicable" ? "dim" : "warning",
             result.error.kind === "account_unknown"
               ? "account unknown · see README"
-              : account ? `${account} · usage unavailable` : "usage unavailable",
+              : prefix ? `${prefix} · usage unavailable` : "usage unavailable",
           ),
         );
         return;
       }
       const windows: WindowStatus[] = toStatusWindows(result.data.windows);
-      const status = formatStatusForFooter(ctx, windows, account, activeModelId);
-      lastStatus = status === undefined ? undefined : { windows, account };
+      const status = formatStatusForFooter(ctx, windows, account, activeModelId, resolvedProvider);
+      lastStatus = status === undefined ? undefined : { provider: resolvedProvider, windows, account };
       setStatusSafely(ctx, status);
     } catch (error) {
       if (isStaleContextError(error)) {
@@ -311,7 +330,7 @@ function createStatusRefresher() {
       // If switching models within the same provider, keep rendering the existing
       // status while the background quota refresh runs to avoid flickering/disappearing.
       if (prevProvider === activeProvider && lastStatus) {
-        setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId));
+        setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId, lastStatus?.provider));
       }
       await update(ctx, requestGeneration);
     },
@@ -328,7 +347,7 @@ function createStatusRefresher() {
     },
     renderLast(ctx: ExtensionContext): boolean {
       if (!lastStatus) return false;
-      return setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId));
+      return setStatusSafely(ctx, (ctx) => formatStatusForFooter(ctx, lastStatus?.windows ?? [], lastStatus?.account, activeModelId, lastStatus?.provider));
     },
   };
 }
